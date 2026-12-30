@@ -96,9 +96,26 @@ function today(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function fmt(n){if(n===''||n==null||isNaN(n))return '—';n=Math.round(n*100)/100;return String(n);}
 function money(n){return (n===''||n==null)?'':'$'+Number(n).toFixed(2);}
-function packCount(pack){const m=String(pack||'').match(/(\d+)/);if(!m)return 1;const n=+m[1];return (n>1&&n<100)?n:1;}
+function packCount(it){if(typeof it==='string')it={pack:it,name:''};const rm=String(it.name||'').match(/\((\d+)\s*rolls?\b/i);if(rm)return +rm[1];
+  const m=String(it.pack||'').match(/(\d+)/);if(!m)return 1;const n=+m[1];return (n>1&&n<100)?n:1;}
 function uw(n,unit){return unit==='case'?(Math.abs(n)===1?'case':'cases'):unit;}
-function eachWord(it){const c=it.cat;if(c==='Paper Products')return 'rolls/packs';if(c==='Chemicals'||c==='Hand Care')return 'bottles';if(c==='Trash Liners')return 'rolls';return 'each';}
+function eachWord(it,n){const s=(it.name||'').toLowerCase(),c=it.cat;let w='each',one='each';
+  if(/glove/.test(s)){w='boxes';one='box';}
+  else if(/liner|trash/.test(s)&&c==='Trash Liners'){w='rolls';one='roll';}
+  else if(/seat cover|urinal|bowl ?clip|microfiber|cloth|scrubbers|pad/.test(s)){w='packs';one='pack';}
+  else if(/vacuum bag|bag/.test(s)&&c!=='Restroom Care'){w='bags';one='bag';}
+  else if(/sanitary napkin bag/.test(s)){w='packs';one='pack';}
+  else if(c==='Paper Products'){w='rolls';one='roll';}
+  else if(c==='Chemicals'||c==='Hand Care'){w='bottles';one='bottle';}
+  else if(/sponge|eraser/.test(s)){w='pieces';one='piece';}
+  return n===1?one:w;}
+/* cases (decimal) -> "1 case + 5 bottles". Odd decimals are rounded to the nearest whole single. */
+function splitQty(it,cases){const pc=packCount(it);const neg=cases<0;let x=Math.abs(Number(cases)||0);
+  if(pc<=1)return {neg,c:Math.round(x*100)/100,s:0,pc};const tot=Math.round(x*pc);return {neg,c:Math.floor(tot/pc),s:tot%pc,pc};}
+function qtyText(it,cases,short){const q=splitQty(it,cases);const parts=[];
+  if(q.c||!q.s)parts.push(fmt(q.c)+(short?' cs':(q.c===1?' case':' cases')));
+  if(q.s)parts.push(q.s+' '+eachWord(it,q.s));
+  return (q.neg?'−':'')+parts.join(' + ');}
 
 /* ---------- API ---------- */
 async function api(method, params){
@@ -139,13 +156,17 @@ async function boot(){
 /* ---------- navigation ---------- */
 function go(screen, extra){Object.assign(S,{screen,err:''},extra||{});render();window.scrollTo(0,0);}
 function startFlow(mode){S.cart=[];S.property=null;S.date=today();S.mode=mode;go(mode==='Issue'?'property':'item',{q:'',cat:'All'});}
-function pickItem(num){const it=S.items.find(i=>i.num===num);S.item=it;S.qty=1;S.unit='case';S.billable=null;S.note='';S.sign=1;go('qty');}
+function pickItem(num){const it=S.items.find(i=>i.num===num);S.item=it;S.billable=null;S.note='';S.sign=1;
+  const oh=S.onHand[it.num];
+  if(S.mode==='Count'&&oh!=null){const q=splitQty(it,oh);S.qc=q.c;S.qs=q.s;}else{S.qc=1;S.qs=0;}
+  go('qty');}
 function addToCart(){
-  const it=S.item, pc=packCount(it.pack);
-  let cases = S.unit==='each' ? S.qty/pc : S.qty;
+  const it=S.item, pc=packCount(it);
+  let cases = pc>1 ? S.qc + S.qs/pc : S.qc;
   if(S.mode==='Adjust') cases = cases*S.sign;
-  S.cart.push({type:S.mode,num:it.num,name:it.name,qtyCases:Math.round(cases*10000)/10000,qtyEntered:S.mode==='Adjust'?S.qty*S.sign:S.qty,
-    unit:S.unit==='each'?eachWord(it):'case',property:S.property||'',billable:S.mode==='Issue'?S.billable:'',note:S.note.trim(),date:S.date});
+  cases=Math.round(cases*10000)/10000;
+  S.cart.push({type:S.mode,num:it.num,name:it.name,qtyCases:cases,qtyEntered:cases,unit:qtyText(it,cases),
+    property:S.property||'',billable:S.mode==='Issue'?S.billable:'',note:S.note.trim(),date:S.date});
   go('cart');
 }
 async function saveCart(){
@@ -206,7 +227,7 @@ function vProperty(){
 
 function itemRow(it){
   const oh=S.onHand[it.num];
-  return `<button class="row" onclick="pickItem(${esc(JSON.stringify(it.num))})"><div class="t"><b>${esc(it.name)}</b><span>${esc(it.num)}${it.loc?' · '+esc(it.loc):''}</span></div><div class="n">${oh!=null?fmt(oh)+' cs':''}</div></button>`;
+  return `<button class="row" onclick="pickItem(${esc(JSON.stringify(it.num))})"><div class="t"><b>${esc(it.name)}</b><span>${esc(it.num)}${it.loc?' · '+esc(it.loc):''}</span></div><div class="n">${oh!=null?esc(qtyText(it,oh,1)):''}</div></button>`;
 }
 function vItem(){
   const titles={Issue:'What are you taking?',Receive:'What came in?',Count:'What are you counting?',Adjust:'What needs fixing?'};
@@ -228,31 +249,33 @@ function vItem(){
 }
 function renderList(){const el=document.getElementById('lst');if(!el)return;const tmp=document.createElement('div');tmp.innerHTML=vItem();el.innerHTML=tmp.querySelector('#lst').innerHTML;}
 
+function stepper(key,val,max){
+  return `<div class="stepper"><button onclick="S.${key}=Math.max(0,S.${key}-1);render()">−</button><div class="v" style="text-decoration:underline dotted;text-underline-offset:8px" onclick="const v=prompt('Type the number',S.${key});if(v!==null&&v.trim()!==''&&!isNaN(v)){S.${key}=Math.max(0,Math.round(+v));${max!=null?`S.${key}=Math.min(${max},S.${key});`:''}render();}">${val}</div><button onclick="S.${key}=${max!=null?`Math.min(${max},S.${key}+1)`:`S.${key}+1`};render()">+</button></div>`;}
 function vQty(){
-  const it=S.item, pc=packCount(it.pack), oh=S.onHand[it.num];
-  const canEach = pc>1 && S.mode!=='Count';
-  const ready = S.qty>0 && (S.mode!=='Issue'||S.billable);
-  const label={Issue:'How many?',Receive:'How many cases came in?',Count:'How many cases on the shelf?',Adjust:'How many?'}[S.mode];
-  const step = (S.mode==='Count'&&S.unit==='case') ? 0.25 : 1;
+  const it=S.item, pc=packCount(it), oh=S.onHand[it.num];
+  const total = pc>1 ? S.qc + S.qs/pc : S.qc;
+  const ready = (S.mode==='Count' ? true : total>0) && (S.mode!=='Issue'||S.billable);
+  const label={Issue:'How many are you taking?',Receive:'How many came in?',Count:'How many are on the shelf?',Adjust:'How many?'}[S.mode];
+  const caseLabel = S.mode==='Count' ? 'Full cases' : 'Cases';
   return hdr(S.mode==='Issue'?S.property:{Receive:'Delivery In',Count:'Count',Adjust:'Fix / Damage'}[S.mode],"go('item')")+`<main>
-    <div class="card"><div class="itemname">${esc(it.name)}</div><div class="sub">${esc(it.num)} · ${esc(it.pack||'')}${oh!=null?' · '+fmt(oh)+' cases on hand':''}</div></div>
+    <div class="card"><div class="itemname">${esc(it.name)}</div><div class="sub">${esc(it.num)} · ${esc(it.pack||'')}${pc>1?' · '+pc+' '+eachWord(it,pc)+' per case':''}${oh!=null?' · <b>'+esc(qtyText(it,oh))+'</b> on hand':''}</div></div>
     ${S.mode==='Adjust'?`<div class="seg" style="margin-bottom:10px"><button class="${S.sign<0?'on':''}" onclick="S.sign=-1;render()">− Remove</button><button class="${S.sign>0?'on':''}" onclick="S.sign=1;render()">+ Add</button></div>`:''}
     <h2>${label}</h2>
-    ${canEach?`<div class="seg"><button class="${S.unit==='case'?'on':''}" onclick="S.unit='case';S.qty=1;render()">Cases</button><button class="${S.unit==='each'?'on':''}" onclick="S.unit='each';S.qty=1;render()">Single ${esc(eachWord(it))} (${pc}/case)</button></div>`:''}
-    <div class="stepper"><button onclick="S.qty=Math.max(${step},Math.round((S.qty-${step})*100)/100);render()">−</button><div class="v">${fmt(S.qty)}</div><button onclick="S.qty=Math.round((S.qty+${step})*100)/100;render()">+</button></div>
-    ${S.mode==='Count'?`<div class="hint" style="text-align:center">Use the + and − for quarter cases, or type: <input type="number" step="0.01" inputmode="decimal" style="width:110px;display:inline-block" value="${S.qty}" onchange="S.qty=Math.max(0,+this.value||0);render()"></div>`:''}
+    <div class="sec" style="padding-top:4px">${caseLabel}</div>${stepper('qc',S.qc)}
+    ${pc>1?`<div class="sec" style="padding-top:0">${S.mode==='Count'?'Plus loose':'Plus single'} ${esc(eachWord(it,2))} <span style="text-transform:none;font-weight:400">(0–${pc-1})</span></div>${stepper('qs',S.qs,pc-1)}`:''}
+    <div class="hint" style="text-align:center;font-size:14px;margin-top:-6px">Tip: tap a number to type it</div>
+    <div class="hint" style="text-align:center;font-size:17px">Total: <b>${esc(qtyText(it,(S.mode==='Adjust'?S.sign:1)*total))}</b>${pc>1&&S.qs?` (${fmt(Math.round(total*1000)/1000)} cs)`:''}</div>
     ${S.mode==='Issue'?`<h2>Billable to customer?</h2>${CONSUMABLE[it.cat]?'<div class="hint">Consumable: usually billable</div>':'<div class="hint">Supply/equipment: usually not billable</div>'}
       <div class="yn"><button class="y ${S.billable==='Yes'?'on':''}" onclick="S.billable='Yes';render()">Yes</button><button class="n ${S.billable==='No'?'on':''}" onclick="S.billable='No';render()">No</button></div>`:''}
     ${S.mode==='Receive'?`<h2>Date received</h2><input type="date" value="${S.date}" onchange="S.date=this.value">`:''}
     <h2 style="margin-top:18px">Note <span class="sub">(optional)</span></h2><textarea rows="2" placeholder="${S.mode==='Receive'?'Invoice #':'Anything to know'}" oninput="S.note=this.value">${esc(S.note)}</textarea>
   </main><div class="bar"><button ${ready?'':'disabled'} onclick="addToCart()">Add ✓</button></div>`;
 }
-
 function vCart(){
   const nextLabel = S.mode==='Issue' ? '+ Another item for '+S.property : '+ Another item';
   return hdr('Check & save',"go('item')")+`<main>${S.err?`<div class="err">${esc(S.err)}</div>`:''}
     ${S.mode==='Issue'?`<div class="hint">Going to <b>${esc(S.property)}</b></div>`:''}
-    <div class="list">${S.cart.map((c,i)=>`<div class="row"><div class="t"><b>${esc(c.name)}</b><span>${fmt(Math.abs(c.qtyEntered))} ${esc(uw(c.qtyEntered,c.unit))}${c.unit!=='case'?' ('+fmt(Math.abs(c.qtyCases))+' cs)':''}${c.type==='Adjust'?(c.qtyCases<0?' removed':' added'):''}${c.note?' · '+esc(c.note):''}</span></div>
+    <div class="list">${S.cart.map((c,i)=>`<div class="row"><div class="t"><b>${esc(c.name)}</b><span>${esc(qtyText(S.items.find(x=>x.num===c.num)||{},Math.abs(c.qtyCases)))}${c.type==='Adjust'?(c.qtyCases<0?' removed':' added'):''}${c.note?' · '+esc(c.note):''}</span></div>
       ${c.type==='Issue'?`<span class="badge ${c.billable==='Yes'?'b-yes':'b-no'}">${c.billable==='Yes'?'Billable':'Not billable'}</span>`:''}
       <button class="undo" onclick="S.cart.splice(${i},1);render()">✕</button></div>`).join('')||'<div class="row">Nothing yet</div>'}</div>
     <button class="big alt" style="margin-top:14px" onclick="go('item',{q:'',cat:'All'})"><span class="ico">＋</span><span>${esc(nextLabel)}</span></button>
@@ -275,7 +298,7 @@ function vRecent(){
       const d=r.ts?new Date(r.ts):null;
       const when=d?d.toLocaleDateString([], {month:'numeric',day:'numeric'})+' '+d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):r.date;
       const canUndo=!r.void&&(admin||(r.by===S.user.name&&d&&(Date.now()-d)<864e5));
-      return `<div class="row ${r.void?'void':''}"><div class="t"><b>${esc(typeWord[r.type]||r.type)} ${fmt(Math.abs(r.qtyEntered))} ${esc(uw(r.qtyEntered,r.unit||'case'))} · ${esc(r.name)}</b>
+      return `<div class="row ${r.void?'void':''}"><div class="t"><b>${esc(typeWord[r.type]||r.type)} ${esc(qtyText(S.items.find(x=>x.num===String(r.num))||{name:r.name},Math.abs(Number(r.qty)||0)))} · ${esc(r.name)}</b>
         <span>${esc(when)} · ${esc(r.by)}${r.property?' · '+esc(r.property):''}${r.note?' · '+esc(r.note):''}${r.void?' · '+esc(r.void):''}</span></div>
         ${r.type==='Issue'?`<span class="badge ${r.billable==='Yes'?'b-yes':'b-no'}">${r.billable==='Yes'?'Bill':'No bill'}</span>`:''}
         ${canUndo?`<button class="undo" onclick="undo(${esc(JSON.stringify(r.id))})">Undo</button>`:''}</div>`;}).join('')||'<div class="row">No entries yet</div>'}</div>`}
@@ -301,7 +324,7 @@ function vOnHand(){
       const b=st==='nc'?'<span class="badge b-na">Not counted</span>':st==='re'?'<span class="badge b-re">Reorder</span>':'<span class="badge b-ok">OK</span>';
       const o=st==='re'?orderQty(i):'';
       return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${esc(i.num)}${i.loc?' · '+esc(i.loc):''}${i.par!=null?' · par '+fmt(i.par)+' · reorder at '+fmt(i.reorder):''}</span></div>
-        <div class="n">${oh!=null?fmt(oh)+' cs':''}${o!==''?`<br><span style="color:var(--red);font-size:14px">Order ${o}</span>`:''}</div>${b}</div>`;}).join('')||'<div class="row">Nothing here</div>'}</div></main>`;
+        <div class="n">${oh!=null?esc(qtyText(i,oh,1)):''}${o!==''?`<br><span style="color:var(--red);font-size:14px">Order ${o}</span>`:''}</div>${b}</div>`;}).join('')||'<div class="row">Nothing here</div>'}</div></main>`;
 }
 function vCatalog(){
   const admin=S.user.role==='admin';
@@ -319,7 +342,7 @@ function vCatalog(){
       if(admin&&i.price!=null)bits.push(money(i.price)+'/cs');
       if(i.par!=null)bits.push('par '+fmt(i.par)+' · reorder at '+fmt(i.reorder));
       if(i.loc)bits.push(esc(i.loc));
-      return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${bits.filter(Boolean).join(' · ')}</span></div><div class="n">${oh!=null?fmt(oh)+' cs':''}</div>${b}</div>`;}).join('')||'<div class="row">No matches</div>'}</div></main>`;
+      return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${bits.filter(Boolean).join(' · ')}</span></div><div class="n">${oh!=null?esc(qtyText(i,oh,1)):''}</div>${b}</div>`;}).join('')||'<div class="row">No matches</div>'}</div></main>`;
 }
 /* ---------- reports (admin) ---------- */
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
@@ -371,7 +394,7 @@ function vReports(){
       <button class="row" onclick="S.rOpen[${i}]=!S.rOpen[${i}];render()"><div class="t"><b>${esc(p.property)}</b>
         <span><span style="color:var(--green)">Bill ${m0(p.bill)} → ${m0(p.billed)}</span> · <span style="color:var(--red)">No bill ${m0(p.nobill)}</span></span></div>
         <div class="n">${m0(p.total)}<br><span class="sub">${open?'▲':'▼'}</span></div></button>
-      ${open?p.items.map(it=>`<div class="row" style="background:#f7f9fb;padding-left:28px"><div class="t"><b style="font-weight:500">${esc(it.name)}</b><span>${esc(it.num)} · ${fmt(it.qty)} cs</span></div>
+      ${open?p.items.map(it=>`<div class="row" style="background:#f7f9fb;padding-left:28px"><div class="t"><b style="font-weight:500">${esc(it.name)}</b><span>${esc(it.num)} · ${esc(qtyText(S.items.find(x=>x.num===it.num)||{name:it.name},it.qty))}</span></div>
         <div class="n" style="font-weight:600">${m0(it.cost)}</div><span class="badge ${it.billable==='Yes'?'b-yes':'b-no'}">${it.billable==='Yes'?'Bill':'No bill'}</span></div>`).join(''):''}`;}).join('')||'<div class="row">No supplies taken in this period</div>'}</div>
     <div class="hint" style="margin-top:12px">Amounts use each item's case price in the Catalog. Undone entries are left out. For a printable version, use the Inventory menu in the Google Sheet on a computer.</div>`;
   }
