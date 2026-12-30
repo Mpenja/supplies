@@ -296,7 +296,7 @@ function vRecent(){
     ${admin?`<div class="chips">${names.map(n=>`<button class="chip ${S.who===n?'on':''}" onclick="S.who=${esc(JSON.stringify(n))};loadRecent()">${n?esc(n):'Everyone'}</button>`).join('')}</div>`:''}
     ${S.busy?'<div class="loading"><span class="spin"></span></div>':`<div class="list">${S.recent.map(r=>{
       const d=r.ts?new Date(r.ts):null;
-      const when=d?d.toLocaleDateString([], {month:'numeric',day:'numeric'})+' '+d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):r.date;
+      const when=d?d.toLocaleDateString('en-US', {month:'numeric',day:'numeric'})+' '+d.toLocaleTimeString('en-US', {hour:'numeric',minute:'2-digit'}):r.date;
       const canUndo=!r.void&&(admin||(r.by===S.user.name&&d&&(Date.now()-d)<864e5));
       return `<div class="row ${r.void?'void':''}"><div class="t"><b>${esc(typeWord[r.type]||r.type)} ${esc(qtyText(S.items.find(x=>x.num===String(r.num))||{name:r.name},Math.abs(Number(r.qty)||0)))} · ${esc(r.name)}</b>
         <span>${esc(when)} · ${esc(r.by)}${r.property?' · '+esc(r.property):''}${r.note?' · '+esc(r.note):''}${r.void?' · '+esc(r.void):''}</span></div>
