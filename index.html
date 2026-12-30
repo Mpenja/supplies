@@ -308,7 +308,7 @@ function vRecent(){
 function ohStatus(i){const oh=S.onHand[i.num];if(oh==null)return 'nc';if(i.reorder!=null&&oh<=i.reorder)return 're';return 'ok';}
 function orderQty(i){const oh=S.onHand[i.num]||0;return i.par!=null?Math.max(Math.ceil(i.par-oh),0):'';}
 function vOnHand(){
-  const base=S.items.filter(i=>S.onHand[i.num]!=null);
+  const base=S.items.filter(i=>S.onHand[i.num]!=null&&(i.active||S.onHand[i.num]>0));
   const nRe=base.filter(i=>ohStatus(i)==='re').length, nNc=base.filter(i=>ohStatus(i)==='nc').length;
   const cats=['All','Reorder',...new Set(base.map(i=>i.cat))];
   const lab=c=>c==='Reorder'?`⚠ Reorder (${nRe})`:c==='Not counted'?`Not counted (${nNc})`:c;
