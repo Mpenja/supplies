@@ -196,6 +196,7 @@ function vHome(){
     <button class="big alt" onclick="loadRecent()"><span class="ico">🧾</span><span>${admin?'Recent Entries':'My Entries'}<small>${admin?'See everything entered, by anyone':'See and undo what you entered'}</small></span></button>
     ${low?`<button class="big" style="background:var(--red)" onclick="go('onhand',{q:'',cat:'Reorder'})"><span class="ico">⚠️</span><span>${low} item${low===1?'':'s'} to reorder<small>Tap to see what to order</small></span></button>`:''}
     <button class="big alt" onclick="go('onhand',{q:'',cat:'All'})"><span class="ico">📋</span><span>On Hand<small>Current stock</small></span></button>
+    <button class="big alt" onclick="go('catalog',{q:'',cat:'All'})"><span class="ico">📚</span><span>Full Catalog<small>Every item, counted or not</small></span></button>
   </main>`;
 }
 
@@ -210,13 +211,14 @@ function itemRow(it){
 function vItem(){
   const titles={Issue:'What are you taking?',Receive:'What came in?',Count:'What are you counting?',Adjust:'What needs fixing?'};
   const back = S.mode==='Issue' ? (S.cart.length?"go('cart')":"go('property')") : (S.cart.length?"go('cart')":"go('home')");
-  const cats=['All',...new Set(S.items.map(i=>i.cat))];
   const q=S.q.trim().toLowerCase();
-  let list=S.items.filter(i=>(i.active||S.mode!=='Issue')&&(S.cat==='All'||i.cat===S.cat)&&(!q||(i.name+' '+i.num).toLowerCase().includes(q)));
+  const counted=i=>S.onHand[i.num]!=null;
+  let list=S.items.filter(i=>(S.mode!=='Issue'||(i.active&&counted(i)))&&(S.cat==='All'||i.cat===S.cat)&&(!q||(i.name+' '+i.num).toLowerCase().includes(q)));
+  const cats=['All',...new Set(S.items.filter(i=>S.mode!=='Issue'||(i.active&&counted(i))).map(i=>i.cat))];
   let top='';
   if(S.mode==='Issue'&&!q&&S.cat==='All'){
     const hist=(JSON.parse(localStorage.getItem('inv_hist')||'{}')[S.property])||{};
-    const fav=Object.entries(hist).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([n])=>S.items.find(i=>i.num===n)).filter(Boolean);
+    const fav=Object.entries(hist).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([n])=>S.items.find(i=>i.num===n)).filter(i=>i&&i.active&&counted(i));
     if(fav.length) top=`<div class="sec">Usually for ${esc(S.property)}</div><div class="list">${fav.map(itemRow).join('')}</div><div class="sec">All items</div>`;
   }
   return hdr(titles[S.mode],back)+`<main>${S.property?`<div class="hint">For <b>${esc(S.property)}</b></div>`:''}
@@ -283,9 +285,9 @@ function vRecent(){
 function ohStatus(i){const oh=S.onHand[i.num];if(oh==null)return 'nc';if(i.reorder!=null&&oh<=i.reorder)return 're';return 'ok';}
 function orderQty(i){const oh=S.onHand[i.num]||0;return i.par!=null?Math.max(Math.ceil(i.par-oh),0):'';}
 function vOnHand(){
-  const base=S.items.filter(i=>i.active||S.onHand[i.num]);
+  const base=S.items.filter(i=>S.onHand[i.num]!=null);
   const nRe=base.filter(i=>ohStatus(i)==='re').length, nNc=base.filter(i=>ohStatus(i)==='nc').length;
-  const cats=['All','Reorder','Not counted',...new Set(S.items.map(i=>i.cat))];
+  const cats=['All','Reorder',...new Set(base.map(i=>i.cat))];
   const lab=c=>c==='Reorder'?`⚠ Reorder (${nRe})`:c==='Not counted'?`Not counted (${nNc})`:c;
   const q=S.q.trim().toLowerCase();
   const list=base.filter(i=>(S.cat==='All'||(S.cat==='Reorder'&&ohStatus(i)==='re')||(S.cat==='Not counted'&&ohStatus(i)==='nc')||i.cat===S.cat)&&(!q||(i.name+' '+i.num).toLowerCase().includes(q)));
@@ -300,6 +302,24 @@ function vOnHand(){
       const o=st==='re'?orderQty(i):'';
       return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${esc(i.num)}${i.loc?' · '+esc(i.loc):''}${i.par!=null?' · par '+fmt(i.par)+' · reorder at '+fmt(i.reorder):''}</span></div>
         <div class="n">${oh!=null?fmt(oh)+' cs':''}${o!==''?`<br><span style="color:var(--red);font-size:14px">Order ${o}</span>`:''}</div>${b}</div>`;}).join('')||'<div class="row">Nothing here</div>'}</div></main>`;
+}
+function vCatalog(){
+  const admin=S.user.role==='admin';
+  const cats=['All','Not counted','Phase out',...new Set(S.items.map(i=>i.cat))];
+  const q=S.q.trim().toLowerCase();
+  const list=S.items.filter(i=>(S.cat==='All'||(S.cat==='Not counted'&&S.onHand[i.num]==null)||(S.cat==='Phase out'&&!i.active)||i.cat===S.cat)&&(!q||(i.name+' '+i.num).toLowerCase().includes(q)));
+  const nNc=S.items.filter(i=>S.onHand[i.num]==null).length;
+  return hdr('Full Catalog',"go('home')")+`<main>
+    <div class="hint">${S.items.length} items · ${S.items.length-nNc} counted · ${nNc} not counted</div>
+    <input class="search" placeholder="Search name or item #" value="${esc(S.q)}" oninput="S.q=this.value;clearTimeout(window._t);window._t=setTimeout(()=>{render();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},250)">
+    <div class="chips">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" onclick="S.cat=${esc(JSON.stringify(c))};render()">${esc(c)}</button>`).join('')}</div>
+    <div class="list">${list.map(i=>{const oh=S.onHand[i.num];
+      const b=!i.active?'<span class="badge b-na">Phase out</span>':oh==null?'<span class="badge b-na">Not counted</span>':(i.reorder!=null&&oh<=i.reorder)?'<span class="badge b-re">Reorder</span>':'<span class="badge b-ok">OK</span>';
+      const bits=[esc(i.num),esc(i.cat),esc(i.pack||'')];
+      if(admin&&i.price!=null)bits.push(money(i.price)+'/cs');
+      if(i.par!=null)bits.push('par '+fmt(i.par)+' · reorder at '+fmt(i.reorder));
+      if(i.loc)bits.push(esc(i.loc));
+      return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${bits.filter(Boolean).join(' · ')}</span></div><div class="n">${oh!=null?fmt(oh)+' cs':''}</div>${b}</div>`;}).join('')||'<div class="row">No matches</div>'}</div></main>`;
 }
 /* ---------- reports (admin) ---------- */
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
@@ -364,7 +384,7 @@ function vReports(){
 function render(){
   const app=document.getElementById('app');
   if(!S.user){ app.innerHTML = (S.busy&&S.pin.length===4) ? hdr('Cerv Supplies')+'<main><div class="loading"><span class="spin"></span><p>Loading…</p></div></main>' : vPin(); return; }
-  const v={reports:vReports,home:vHome,property:vProperty,item:vItem,qty:vQty,cart:vCart,done:vDone,recent:vRecent,onhand:vOnHand}[S.screen]||vHome;
+  const v={catalog:vCatalog,reports:vReports,home:vHome,property:vProperty,item:vItem,qty:vQty,cart:vCart,done:vDone,recent:vRecent,onhand:vOnHand}[S.screen]||vHome;
   app.innerHTML=v();
 }
 if(S.pin) boot(); else render();
