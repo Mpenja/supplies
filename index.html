@@ -192,7 +192,8 @@ function vHome(){
     <button class="big alt" onclick="startFlow('Count')"><span class="ico">🔢</span><span>Count<small>Set the actual shelf count</small></span></button>
     <button class="big alt" onclick="startFlow('Adjust')"><span class="ico">✏️</span><span>Fix / Damage<small>Add or remove for loss, damage, mistakes</small></span></button>`:''}
     <button class="big alt" onclick="loadRecent()"><span class="ico">🧾</span><span>${admin?'Recent Entries':'My Entries'}<small>${admin?'See everything entered, by anyone':'See and undo what you entered'}</small></span></button>
-    <button class="big alt" onclick="go('onhand',{q:'',cat:'All'})"><span class="ico">📋</span><span>On Hand${low?` · <span class="badge b-re">${low} to reorder</span>`:''}<small>Current stock</small></span></button>
+    ${low?`<button class="big" style="background:var(--red)" onclick="go('onhand',{q:'',cat:'Reorder'})"><span class="ico">⚠️</span><span>${low} item${low===1?'':'s'} to reorder<small>Tap to see what to order</small></span></button>`:''}
+    <button class="big alt" onclick="go('onhand',{q:'',cat:'All'})"><span class="ico">📋</span><span>On Hand<small>Current stock</small></span></button>
   </main>`;
 }
 
@@ -277,18 +278,27 @@ function vRecent(){
   </main>`;
 }
 
+function ohStatus(i){const oh=S.onHand[i.num];if(oh==null)return 'nc';if(i.reorder!=null&&oh<=i.reorder)return 're';return 'ok';}
+function orderQty(i){const oh=S.onHand[i.num]||0;return i.par!=null?Math.max(Math.ceil(i.par-oh),0):'';}
 function vOnHand(){
-  const cats=['All',...new Set(S.items.map(i=>i.cat))];
+  const base=S.items.filter(i=>i.active||S.onHand[i.num]);
+  const nRe=base.filter(i=>ohStatus(i)==='re').length, nNc=base.filter(i=>ohStatus(i)==='nc').length;
+  const cats=['All','Reorder','Not counted',...new Set(S.items.map(i=>i.cat))];
+  const lab=c=>c==='Reorder'?`⚠ Reorder (${nRe})`:c==='Not counted'?`Not counted (${nNc})`:c;
   const q=S.q.trim().toLowerCase();
-  const list=S.items.filter(i=>(i.active||S.onHand[i.num])&&(S.cat==='All'||i.cat===S.cat)&&(!q||(i.name+' '+i.num).toLowerCase().includes(q)));
-  return hdr('On Hand',"go('home')")+`<main>
+  const list=base.filter(i=>(S.cat==='All'||(S.cat==='Reorder'&&ohStatus(i)==='re')||(S.cat==='Not counted'&&ohStatus(i)==='nc')||i.cat===S.cat)&&(!q||(i.name+' '+i.num).toLowerCase().includes(q)));
+  const reo=S.cat==='Reorder';
+  let total=0; if(reo) list.forEach(i=>{const o=orderQty(i);if(o&&i.price)total+=o*i.price;});
+  return hdr(reo?'To Reorder':'On Hand',"go('home')")+`<main>
     <input class="search" placeholder="Search" value="${esc(S.q)}" oninput="S.q=this.value;clearTimeout(window._t);window._t=setTimeout(()=>{render();const s=document.querySelector('.search');s.focus();s.setSelectionRange(s.value.length,s.value.length)},250)">
-    <div class="chips">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" onclick="S.cat=${esc(JSON.stringify(c))};render()">${esc(c)}</button>`).join('')}</div>
-    <div class="list">${list.map(i=>{const oh=S.onHand[i.num];let b='<span class="badge b-na">Not counted</span>';
-      if(oh!=null){b=(i.reorder!=null&&oh<=i.reorder)?'<span class="badge b-re">Reorder</span>':'<span class="badge b-ok">OK</span>';}
-      return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${esc(i.num)}${i.loc?' · '+esc(i.loc):''}${i.par!=null?' · par '+fmt(i.par):''}</span></div><div class="n">${oh!=null?fmt(oh)+' cs':''}</div>${b}</div>`;}).join('')}</div></main>`;
+    <div class="chips">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" onclick="S.cat=${esc(JSON.stringify(c))};render()">${esc(lab(c))}</button>`).join('')}</div>
+    ${reo?`<div class="hint">${list.length} item${list.length===1?'':'s'} at or below the reorder point. "Order" brings each one back up to par${total?` · about ${money(total)} at last price`:''}.</div>`:''}
+    <div class="list">${list.map(i=>{const st=ohStatus(i),oh=S.onHand[i.num];
+      const b=st==='nc'?'<span class="badge b-na">Not counted</span>':st==='re'?'<span class="badge b-re">Reorder</span>':'<span class="badge b-ok">OK</span>';
+      const o=st==='re'?orderQty(i):'';
+      return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${esc(i.num)}${i.loc?' · '+esc(i.loc):''}${i.par!=null?' · par '+fmt(i.par)+' · reorder at '+fmt(i.reorder):''}</span></div>
+        <div class="n">${oh!=null?fmt(oh)+' cs':''}${o!==''?`<br><span style="color:var(--red);font-size:14px">Order ${o}</span>`:''}</div>${b}</div>`;}).join('')||'<div class="row">Nothing here</div>'}</div></main>`;
 }
-
 function render(){
   const app=document.getElementById('app');
   if(!S.user){ app.innerHTML = (S.busy&&S.pin.length===4) ? hdr('Cerv Supplies')+'<main><div class="loading"><span class="spin"></span><p>Loading…</p></div></main>' : vPin(); return; }
