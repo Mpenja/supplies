@@ -192,6 +192,7 @@ function vHome(){
     ${admin?`<button class="big green" onclick="startFlow('Receive')"><span class="ico">🚚</span><span>Delivery In<small>Pardue or other order arrived</small></span></button>
     <button class="big alt" onclick="startFlow('Count')"><span class="ico">🔢</span><span>Count<small>Set the actual shelf count</small></span></button>
     <button class="big alt" onclick="startFlow('Adjust')"><span class="ico">✏️</span><span>Fix / Damage<small>Add or remove for loss, damage, mistakes</small></span></button>`:''}
+    ${admin?`<button class="big alt" onclick="openReports()"><span class="ico">📊</span><span>Reports<small>By property: billable, not billable, total</small></span></button>`:''}
     <button class="big alt" onclick="loadRecent()"><span class="ico">🧾</span><span>${admin?'Recent Entries':'My Entries'}<small>${admin?'See everything entered, by anyone':'See and undo what you entered'}</small></span></button>
     ${low?`<button class="big" style="background:var(--red)" onclick="go('onhand',{q:'',cat:'Reorder'})"><span class="ico">⚠️</span><span>${low} item${low===1?'':'s'} to reorder<small>Tap to see what to order</small></span></button>`:''}
     <button class="big alt" onclick="go('onhand',{q:'',cat:'All'})"><span class="ico">📋</span><span>On Hand<small>Current stock</small></span></button>
@@ -300,10 +301,70 @@ function vOnHand(){
       return `<div class="row"><div class="t"><b>${esc(i.name)}</b><span>${esc(i.num)}${i.loc?' · '+esc(i.loc):''}${i.par!=null?' · par '+fmt(i.par)+' · reorder at '+fmt(i.reorder):''}</span></div>
         <div class="n">${oh!=null?fmt(oh)+' cs':''}${o!==''?`<br><span style="color:var(--red);font-size:14px">Order ${o}</span>`:''}</div>${b}</div>`;}).join('')||'<div class="row">Nothing here</div>'}</div></main>`;
 }
+/* ---------- reports (admin) ---------- */
+function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function periodRange(p){const n=new Date(),y=n.getFullYear(),m=n.getMonth(),q=Math.floor(m/3);
+  if(p==='This month')return [new Date(y,m,1),new Date(y,m+1,0)];
+  if(p==='Last month')return [new Date(y,m-1,1),new Date(y,m,0)];
+  if(p==='This quarter')return [new Date(y,q*3,1),new Date(y,q*3+3,0)];
+  if(p==='Last quarter')return [new Date(y,q*3-3,1),new Date(y,q*3,0)];
+  if(p==='This year')return [new Date(y,0,1),new Date(y,11,31)];
+  if(p==='Last year')return [new Date(y-1,0,1),new Date(y-1,11,31)];
+  return null;}
+function openReports(){S.rp=S.rp||'This month';S.rOpen={};if(!S.rStart){const r=periodRange('This month');S.rStart=ymd(r[0]);S.rEnd=ymd(r[1]);}go('reports');runReport();}
+function pickPeriod(p){S.rp=p;const r=periodRange(p);if(r){S.rStart=ymd(r[0]);S.rEnd=ymd(r[1]);runReport();}else render();}
+async function runReport(){
+  S.busy=true;S.report=null;render();
+  try{
+    let r;
+    if(DEMO) r=demoReport(S.rStart,S.rEnd); else r=await api('GET',{action:'report',pin:S.pin,start:S.rStart,end:S.rEnd});
+    if(!r.ok)throw new Error(r.error);S.report=r.report;S.err='';
+  }catch(e){S.err=e.message;}
+  S.busy=false;render();
+}
+function demoReport(s,e){const log=demoLog().filter(r=>!r.void&&r.date>=s&&r.date<=e),mk=1.15,by={};let rec=0,n=0;
+  log.forEach(r=>{const x=Number(r.ext)||0;if(r.type==='Receive'){rec+=x;return;}if(r.type!=='Issue')return;n++;
+    const p=by[r.property]=by[r.property]||{bill:0,nobill:0,items:{}};const b=r.billable==='Yes';b?p.bill+=x:p.nobill+=x;
+    const k=r.num+b;const it=p.items[k]=p.items[k]||{num:r.num,name:r.name,billable:b?'Yes':'No',qty:0,cost:0};it.qty+=r.qty;it.cost+=x;});
+  const r2=v=>Math.round(v*100)/100;const props=Object.keys(by).sort().map(k=>{const o=by[k];return {property:k,bill:r2(o.bill),billed:r2(o.bill*mk),nobill:r2(o.nobill),total:r2(o.bill+o.nobill),items:Object.values(o.items).map(i=>({...i,cost:r2(i.cost),billed:i.billable==='Yes'?r2(i.cost*mk):0}))};});
+  const t=props.reduce((a,p)=>({bill:a.bill+p.bill,nobill:a.nobill+p.nobill}),{bill:0,nobill:0});
+  return {ok:true,report:{start:s,end:e,markup:mk,entries:n,received:r2(rec),props,total:{bill:r2(t.bill),billed:r2(t.bill*mk),nobill:r2(t.nobill),total:r2(t.bill+t.nobill)}}};}
+function m0(n){return '$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function vReports(){
+  const periods=['This month','Last month','This quarter','Last quarter','This year','Last year','Custom'];
+  const R=S.report;
+  let body='';
+  if(S.busy) body='<div class="loading"><span class="spin"></span></div>';
+  else if(R){
+    const T=R.total;
+    body=`<div class="card" style="padding:16px">
+      <div class="sub">${esc(R.start)} – ${esc(R.end)} · ${R.entries} entr${R.entries===1?'y':'ies'}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+        <div><div class="sub">Billable (cost)</div><div style="font-size:22px;font-weight:800;color:var(--green)">${m0(T.bill)}</div></div>
+        <div><div class="sub">Bill at ×${R.markup}</div><div style="font-size:22px;font-weight:800;color:var(--green)">${m0(T.billed)}</div></div>
+        <div><div class="sub">Not billable</div><div style="font-size:22px;font-weight:800;color:var(--red)">${m0(T.nobill)}</div></div>
+        <div><div class="sub">Total (cost)</div><div style="font-size:22px;font-weight:800">${m0(T.total)}</div></div>
+      </div>
+      <div class="sub" style="margin-top:10px">Received from suppliers: ${m0(R.received)}</div></div>
+    <div class="sec">By property · tap for items</div>
+    <div class="list">${R.props.map((p,i)=>{const open=S.rOpen[i];return `
+      <button class="row" onclick="S.rOpen[${i}]=!S.rOpen[${i}];render()"><div class="t"><b>${esc(p.property)}</b>
+        <span><span style="color:var(--green)">Bill ${m0(p.bill)} → ${m0(p.billed)}</span> · <span style="color:var(--red)">No bill ${m0(p.nobill)}</span></span></div>
+        <div class="n">${m0(p.total)}<br><span class="sub">${open?'▲':'▼'}</span></div></button>
+      ${open?p.items.map(it=>`<div class="row" style="background:#f7f9fb;padding-left:28px"><div class="t"><b style="font-weight:500">${esc(it.name)}</b><span>${esc(it.num)} · ${fmt(it.qty)} cs</span></div>
+        <div class="n" style="font-weight:600">${m0(it.cost)}</div><span class="badge ${it.billable==='Yes'?'b-yes':'b-no'}">${it.billable==='Yes'?'Bill':'No bill'}</span></div>`).join(''):''}`;}).join('')||'<div class="row">No supplies taken in this period</div>'}</div>
+    <div class="hint" style="margin-top:12px">Amounts use each item's case price in the Catalog. Undone entries are left out. For a printable version, use the Inventory menu in the Google Sheet on a computer.</div>`;
+  }
+  return hdr('Reports',"go('home')")+`<main>${S.err?`<div class="err">${esc(S.err)}</div>`:''}
+    <div class="chips" style="flex-wrap:wrap">${periods.map(p=>`<button class="chip ${S.rp===p?'on':''}" onclick="pickPeriod(${esc(JSON.stringify(p))})">${p}</button>`).join('')}</div>
+    ${S.rp==='Custom'?`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px"><input type="date" value="${S.rStart}" onchange="S.rStart=this.value"><input type="date" value="${S.rEnd}" onchange="S.rEnd=this.value"></div>
+      <button class="big" style="padding:14px 18px;font-size:17px" onclick="runReport()">Run report</button>`:''}
+    ${body}</main>`;
+}
 function render(){
   const app=document.getElementById('app');
   if(!S.user){ app.innerHTML = (S.busy&&S.pin.length===4) ? hdr('Cerv Supplies')+'<main><div class="loading"><span class="spin"></span><p>Loading…</p></div></main>' : vPin(); return; }
-  const v={home:vHome,property:vProperty,item:vItem,qty:vQty,cart:vCart,done:vDone,recent:vRecent,onhand:vOnHand}[S.screen]||vHome;
+  const v={reports:vReports,home:vHome,property:vProperty,item:vItem,qty:vQty,cart:vCart,done:vDone,recent:vRecent,onhand:vOnHand}[S.screen]||vHome;
   app.innerHTML=v();
 }
 if(S.pin) boot(); else render();
